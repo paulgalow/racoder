@@ -1,6 +1,10 @@
 services:
   racoder:
-    build: .
+    build:
+      context: .
+      args:
+        # Passed through from the shell if set, otherwise the image reports "dev"
+        - RACODER_VERSION
     image: paulgalow/racoder
     container_name: racoder
     restart: unless-stopped
