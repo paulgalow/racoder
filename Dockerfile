@@ -21,6 +21,9 @@ RUN apk upgrade --no-cache && \
 WORKDIR /app
 COPY --chown=node:node package.json .
 COPY --chown=node:node ./src .
+# Declared late so a new version only invalidates the last layers
+ARG RACODER_VERSION=dev
+ENV RACODER_VERSION=$RACODER_VERSION
 
 EXPOSE $HTTP_PORT
 

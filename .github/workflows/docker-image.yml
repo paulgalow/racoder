@@ -90,6 +90,7 @@ jobs:
           no-cache: true
           load: true
           tags: racoder:candidate
+          build-args: RACODER_VERSION=${{ steps.version.outputs.tag }}
 
       - name: Test transcoding an AAC input to MP3 output
         timeout-minutes: 5
@@ -138,6 +139,7 @@ jobs:
           context: .
           platforms: linux/amd64,linux/arm64/v8,linux/s390x
           push: true
+          build-args: RACODER_VERSION=${{ steps.version.outputs.tag }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
 
