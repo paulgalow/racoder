@@ -1,7 +1,14 @@
 import http from "node:http";
 import { spawn } from "node:child_process";
-import { getTimeZone, logger, validateEnv, loadConfig } from "./utils.js";
+import {
+  getTimeZone,
+  getVersionInfo,
+  logger,
+  validateEnv,
+  loadConfig,
+} from "./utils.js";
 
+logger.info(getVersionInfo());
 validateEnv();
 const config = loadConfig();
 const streamMap = new Map();
