@@ -140,3 +140,20 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+
+      # Runs after pushing so that a stale base image never blocks security fixes.
+      # A failure here means it's time to bump the Node or Alpine version in the Dockerfile.
+      - name: Check that the base image still receives updates
+        env:
+          MAX_AGE_DAYS: 90
+        run: |
+          BASE_IMAGE=$(awk '/^FROM/ { print $2; exit }' Dockerfile)
+          CREATED=$(docker buildx imagetools inspect "$BASE_IMAGE" \
+            --format '{{json (index .Image "linux/amd64").Created}}' | tr -d '"')
+          AGE_DAYS=$(( ($(date +%s) - $(date -d "$CREATED" +%s)) / 86400 ))
+
+          echo "'$BASE_IMAGE' was built $AGE_DAYS days ago ($CREATED)"
+          if [ "$AGE_DAYS" -gt "$MAX_AGE_DAYS" ]; then
+            echo "::error::Base image '$BASE_IMAGE' hasn't been updated in $AGE_DAYS days. Bump the Node or Alpine version in the Dockerfile."
+            exit 1
+          fi
