@@ -2,7 +2,14 @@ import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { writeFileSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { validateEnv, loadConfig, logger, getTimeZone } from "./utils.js";
+import {
+  validateEnv,
+  loadConfig,
+  logger,
+  getTimeZone,
+  getVersionInfo,
+  parseFfmpegVersion,
+} from "./utils.js";
 
 const TEST_DIR_PREFIX = "racoder-test-";
 
@@ -289,6 +296,31 @@ describe("utils.js", () => {
       const tz = getTimeZone();
       assert.ok(typeof tz === "string");
       assert.ok(tz.length > 0);
+    });
+  });
+
+  describe("parseFfmpegVersion", () => {
+    it("should extract the version from 'ffmpeg -version' output", () => {
+      const output =
+        "ffmpeg version 8.1.4 Copyright (c) 2000-2026 the FFmpeg developers\nbuilt with gcc 15.2.0\n";
+      assert.equal(parseFfmpegVersion(output), "8.1.4");
+    });
+
+    it("should return 'unknown' for unexpected output", () => {
+      assert.equal(parseFfmpegVersion("something else"), "unknown");
+    });
+  });
+
+  describe("getVersionInfo", () => {
+    it("should include RACODER_VERSION and the Node version", () => {
+      process.env.RACODER_VERSION = "2.1.1";
+      const info = getVersionInfo();
+      assert.match(info, /^racoder 2\.1\.1 \(Node v\d+\.\d+\.\d+, FFmpeg \S+\)$/);
+    });
+
+    it("should fall back to 'dev' without RACODER_VERSION", () => {
+      delete process.env.RACODER_VERSION;
+      assert.match(getVersionInfo(), /^racoder dev /);
     });
   });
 

@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
 export const LOG_LEVELS = {
@@ -42,6 +43,25 @@ export const logger = {
     }
   },
 };
+
+// Reads the first line of 'ffmpeg -version', e.g. "ffmpeg version 8.1.4 Copyright …"
+export function parseFfmpegVersion(output) {
+  return output.match(/^ffmpeg version (\S+)/)?.[1] ?? "unknown";
+}
+
+// RACODER_VERSION is set at image build time; local runs report "dev"
+export function getVersionInfo() {
+  let ffmpegVersion = "unknown";
+  try {
+    ffmpegVersion = parseFfmpegVersion(
+      execFileSync("ffmpeg", ["-version"], { encoding: "utf8" })
+    );
+  } catch {
+    // FFmpeg missing or not runnable; the version line still gets logged
+  }
+  const racoderVersion = process.env.RACODER_VERSION || "dev";
+  return `racoder ${racoderVersion} (Node ${process.version}, FFmpeg ${ffmpegVersion})`;
+}
 
 export function getTimeZone() {
   const now = new Date();
