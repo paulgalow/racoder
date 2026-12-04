@@ -1,0 +1,21 @@
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 3
+    ignore:
+      # Node 26 images drop s390x; the major bump ships with the TypeScript rewrite.
+      # "*" because this ecosystem only covers the node base image, whose
+      # dependency name may include the public.ecr.aws registry path.
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
