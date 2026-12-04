@@ -14,14 +14,14 @@ jobs:
 
     strategy:
       matrix:
-        node-version: [22.x, 24.x]
+        node-version: [22.x, 24.x, 26.x]
 
     steps:
       - name: Check out the repo
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Setup Node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: ${{ matrix.node-version }}
 
@@ -42,10 +42,10 @@ jobs:
 
     steps:
       - name: Check out the repo
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
 
       - name: Check JavaScript syntax
         run: |
@@ -59,14 +59,14 @@ jobs:
 
     steps:
       - name: Check out the repo
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
       - name: Build Docker image
         timeout-minutes: 10
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           push: false
@@ -146,3 +146,46 @@ jobs:
 
           # Clean up
           docker stop racoder-multi
+
+      - name: Test transcoding an AAC input to MP3 output
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          LOCAL_PORT=3002
+
+          # Generate a 60-second AAC test tone using the image's own FFmpeg
+          docker run --rm --entrypoint ffmpeg paulgalow/racoder:test \
+            -loglevel error -f lavfi -i sine=frequency=440:duration=60 \
+            -c:a aac -f adts pipe:1 > tone.aac
+
+          docker run -d \
+            --rm \
+            --name racoder-transcode \
+            --env INPUT_STREAM="file:///media/tone.aac" \
+            --env OUTPUT_PATH="/tone" \
+            --volume "$(pwd)/tone.aac:/media/tone.aac:ro" \
+            --publish $LOCAL_PORT:3000 \
+            paulgalow/racoder:test
+
+          # Wait for container to start
+          sleep 5
+
+          # Record ~5 seconds of the output stream (curl exits 28 on timeout)
+          curl -s --max-time 5 -o out.mp3 http://localhost:$LOCAL_PORT/tone || [ $? -eq 28 ]
+
+          # Display container logs
+          docker logs racoder-transcode
+
+          # Clean up
+          docker stop racoder-transcode
+
+          # Expect at least ~2 seconds of 128 kbit/s audio
+          SIZE=$(stat -c %s out.mp3)
+          echo "Received $SIZE bytes"
+          [ "$SIZE" -gt 32000 ] || { echo "Output too small"; exit 1; }
+
+          # Verify the output decodes as MP3
+          CODEC=$(docker run --rm -i --entrypoint ffprobe paulgalow/racoder:test \
+            -v error -show_entries stream=codec_name -of csv=p=0 pipe:0 < out.mp3)
+          echo "Detected codec: $CODEC"
+          [ "$CODEC" = "mp3" ] || { echo "Expected mp3 output"; exit 1; }
