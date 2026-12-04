@@ -94,6 +94,8 @@ Multi-stream mode requires Racoder v2.0 or later
 
 Pre-built Docker images for different architectures are available on [Docker Hub](https://hub.docker.com/r/paulgalow/racoder/) and the [GitHub Container Registry](https://github.com/paulgalow/racoder/pkgs/container/racoder/versions?filters%5Bversion_type%5D=tagged). Deploy using Docker Compose on a small home server like a Raspberry Pi or host it (for free) on fly.io.
 
+**Image tags**: The latest release is rebuilt every week to include Node.js and Alpine Linux security fixes. Use `latest`, or a major (`2`) or minor (`2.1`) version tag, to receive these rebuilds. Full version tags (`2.1.0`) never change.
+
 **Security Note**: Examples use `--read-only` and `--cap-drop ALL` to run the container with minimal privileges. These are recommended for production deployments.
 
 ### Using Docker Run
