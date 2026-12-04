@@ -146,10 +146,24 @@ jobs:
       - name: Check that the base image still receives updates
         env:
           MAX_AGE_DAYS: 90
+        shell: bash
         run: |
           BASE_IMAGE=$(awk '/^FROM/ { print $2; exit }' Dockerfile)
-          CREATED=$(docker buildx imagetools inspect "$BASE_IMAGE" \
-            --format '{{json (index .Image "linux/amd64").Created}}' | tr -d '"')
+
+          # Retry because ECR Public rate-limits anonymous requests
+          for ATTEMPT in 1 2 3; do
+            CREATED=$(docker buildx imagetools inspect "$BASE_IMAGE" \
+              --format '{{json (index .Image "linux/amd64").Created}}' | tr -d '"') && [ -n "$CREATED" ] && break
+            echo "Attempt $ATTEMPT to read the creation date of '$BASE_IMAGE' failed"
+            CREATED=""
+            sleep $((ATTEMPT * 30))
+          done
+
+          if [ -z "$CREATED" ]; then
+            echo "::error::Could not read the creation date of '$BASE_IMAGE'"
+            exit 1
+          fi
+
           AGE_DAYS=$(( ($(date +%s) - $(date -d "$CREATED" +%s)) / 86400 ))
 
           echo "'$BASE_IMAGE' was built $AGE_DAYS days ago ($CREATED)"
