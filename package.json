@@ -4,7 +4,7 @@
   "main": "./src/server.js",
   "scripts": {
     "start": "docker compose up",
-    "build": "docker compose build",
+    "build": "RACODER_VERSION=$(git describe --tags --always --dirty) docker compose build",
     "deploy": "fly deploy",
     "test": "node --test --experimental-test-coverage --test-concurrency=4 src/**/*.test.js",
     "test:watch": "node --test --watch src/**/*.test.js"
