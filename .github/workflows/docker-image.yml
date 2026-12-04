@@ -1,17 +1,25 @@
 name: Publish Docker image
 
-# Tagging a release 'vX' will create an image named "paulgalow/racoder:vX" and one for ":latest"
-# Tagging a release with 'unstable' will create an image named "paulgalow/racoder:unstable"
+# Tagging a release 'X.Y.Z' publishes ':X.Y.Z', ':X.Y', ':X' and ':latest'
+# Tagging 'unstable' publishes ':unstable'
+# Every week, the latest release is rebuilt to pick up Node and Alpine security
+# fixes, and ':X.Y', ':X' and ':latest' are updated. ':X.Y.Z' stays unchanged.
 on:
   push:
     tags:
       - "*"
+  schedule:
+    - cron: "17 4 * * 6" # Saturdays at 04:17 UTC
   workflow_dispatch: # Enables manual triggering
     inputs:
       tags:
         description: "Please specify version tag to build and push"
         required: true
         type: string
+
+concurrency:
+  group: publish-docker-image
+  cancel-in-progress: false
 
 jobs:
   push_to_registries:
@@ -21,47 +29,131 @@ jobs:
       packages: write
       contents: read
     steps:
+      - name: Resolve the version to build
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ github.event.inputs.tags }}
+        run: |
+          LATEST_RELEASE=$(gh api "repos/$GITHUB_REPOSITORY/tags" --paginate --jq '.[].name' \
+            | grep -E '^v?[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+
+          case "$GITHUB_EVENT_NAME" in
+            schedule) TAG="$LATEST_RELEASE" ;;
+            workflow_dispatch) TAG="$INPUT_TAG" ;;
+            *) TAG="$GITHUB_REF_NAME" ;;
+          esac
+
+          if [ -z "$TAG" ]; then
+            echo "Could not determine a version to build"
+            exit 1
+          fi
+
+          # Only the newest release may move ':latest'
+          if [ "$TAG" = "$LATEST_RELEASE" ]; then IS_LATEST=true; else IS_LATEST=false; fi
+
+          echo "Building '$TAG' (latest release: '$LATEST_RELEASE')"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "is_latest_release=$IS_LATEST" >> "$GITHUB_OUTPUT"
+
       - name: Check out the repo
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
-          ref: ${{ github.event.inputs.tags || github.ref }}
+          ref: ${{ steps.version.outputs.tag }}
 
       - name: Set up QEMU for more CPU architectures
-        uses: docker/setup-qemu-action@v3
+        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
 
       - name: Set up Docker Buildx for multi-platform builds
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Log in to Docker Hub
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           username: ${{ secrets.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_ACCESS_TOKEN }}
 
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Built without cache so that 'apk upgrade' picks up the latest Alpine fixes
+      - name: Build image for testing
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          pull: true
+          no-cache: true
+          load: true
+          tags: racoder:candidate
+
+      - name: Test transcoding an AAC input to MP3 output
+        timeout-minutes: 5
+        run: ./scripts/smoke-test.sh racoder:candidate
+
+      - name: Fail on critical vulnerabilities that have a fix available
+        uses: docker/scout-action@b265cd48f8a1451d2680815b3e8dc4ed65ee16e7 # v1.30.0
+        with:
+          command: cves
+          image: local://racoder:candidate
+          only-severities: critical
+          only-fixed: true
+          exit-code: true
+          write-comment: false
+
+      - name: Compare vulnerabilities with the currently published image
+        continue-on-error: true
+        uses: docker/scout-action@b265cd48f8a1451d2680815b3e8dc4ed65ee16e7 # v1.30.0
+        with:
+          command: compare
+          image: local://racoder:candidate
+          to: registry://${{ github.repository }}:latest
+          ignore-unchanged: true
+          summary: true
+          write-comment: false
+
       - name: Extract metadata (tags, labels) for Docker
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
         with:
           images: |
             ${{ github.repository }}
             ghcr.io/${{ github.repository }}
+          flavor: |
+            latest=${{ steps.version.outputs.is_latest_release == 'true' && 'auto' || 'false' }}
           tags: |
-            type=raw,value=${{ github.event.inputs.tags || github.ref_name }}
-            type=semver,pattern={{version}},value=${{ github.event.inputs.tags || github.ref_name }}
-            type=semver,pattern={{version}},value=${{ github.event.inputs.tags || github.ref_name }},format=latest
+            type=raw,value=${{ steps.version.outputs.tag }},enable=${{ github.event_name != 'schedule' }}
+            type=semver,pattern={{version}},value=${{ steps.version.outputs.tag }},enable=${{ github.event_name != 'schedule' }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ steps.version.outputs.tag }}
+            type=semver,pattern={{major}},value=${{ steps.version.outputs.tag }}
 
+      # The linux/amd64 image normally comes from the tested build's cache
       - name: Build and push Docker images
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           platforms: linux/amd64,linux/arm64/v8,linux/s390x
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+
+      # Runs after pushing so that a stale base image never blocks security fixes.
+      # A failure here means it's time to bump the Node or Alpine version in the Dockerfile.
+      - name: Check that the base image still receives updates
+        env:
+          MAX_AGE_DAYS: 90
+        run: |
+          BASE_IMAGE=$(awk '/^FROM/ { print $2; exit }' Dockerfile)
+          CREATED=$(docker buildx imagetools inspect "$BASE_IMAGE" \
+            --format '{{json (index .Image "linux/amd64").Created}}' | tr -d '"')
+          AGE_DAYS=$(( ($(date +%s) - $(date -d "$CREATED" +%s)) / 86400 ))
+
+          echo "'$BASE_IMAGE' was built $AGE_DAYS days ago ($CREATED)"
+          if [ "$AGE_DAYS" -gt "$MAX_AGE_DAYS" ]; then
+            echo "::error::Base image '$BASE_IMAGE' hasn't been updated in $AGE_DAYS days. Bump the Node or Alpine version in the Dockerfile."
+            exit 1
+          fi
