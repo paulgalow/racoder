@@ -4,6 +4,7 @@ name: Publish Docker image
 # Tagging 'unstable' publishes ':unstable'
 # Every week, the latest release is rebuilt to pick up Node and Alpine security
 # fixes, and ':X.Y', ':X' and ':latest' are updated. ':X.Y.Z' stays unchanged.
+# Running the workflow manually without a version tag does the same rebuild.
 on:
   push:
     tags:
@@ -13,8 +14,8 @@ on:
   workflow_dispatch: # Enables manual triggering
     inputs:
       tags:
-        description: "Please specify version tag to build and push"
-        required: true
+        description: "Version tag to build and push (overwrites it). Leave empty to rebuild the latest release like the weekly run."
+        required: false
         type: string
 
 concurrency:
@@ -38,11 +39,14 @@ jobs:
           LATEST_RELEASE=$(gh api "repos/$GITHUB_REPOSITORY/tags" --paginate --jq '.[].name' \
             | grep -E '^v?[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
 
+          # A rebuild never overwrites ':X.Y.Z'
+          IS_REBUILD=false
           case "$GITHUB_EVENT_NAME" in
-            schedule) TAG="$LATEST_RELEASE" ;;
-            workflow_dispatch) TAG="$INPUT_TAG" ;;
+            schedule) IS_REBUILD=true ;;
+            workflow_dispatch) if [ -z "$INPUT_TAG" ]; then IS_REBUILD=true; fi; TAG="$INPUT_TAG" ;;
             *) TAG="$GITHUB_REF_NAME" ;;
           esac
+          if [ "$IS_REBUILD" = true ]; then TAG="$LATEST_RELEASE"; fi
 
           if [ -z "$TAG" ]; then
             echo "Could not determine a version to build"
@@ -52,9 +56,12 @@ jobs:
           # Only the newest release may move ':latest'
           if [ "$TAG" = "$LATEST_RELEASE" ]; then IS_LATEST=true; else IS_LATEST=false; fi
 
-          echo "Building '$TAG' (latest release: '$LATEST_RELEASE')"
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "is_latest_release=$IS_LATEST" >> "$GITHUB_OUTPUT"
+          echo "Building '$TAG' (latest release: '$LATEST_RELEASE', rebuild: $IS_REBUILD)"
+          {
+            echo "tag=$TAG"
+            echo "is_latest_release=$IS_LATEST"
+            echo "is_rebuild=$IS_REBUILD"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Check out the repo
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -127,8 +134,8 @@ jobs:
           flavor: |
             latest=${{ steps.version.outputs.is_latest_release == 'true' && 'auto' || 'false' }}
           tags: |
-            type=raw,value=${{ steps.version.outputs.tag }},enable=${{ github.event_name != 'schedule' }}
-            type=semver,pattern={{version}},value=${{ steps.version.outputs.tag }},enable=${{ github.event_name != 'schedule' }}
+            type=raw,value=${{ steps.version.outputs.tag }},enable=${{ steps.version.outputs.is_rebuild != 'true' }}
+            type=semver,pattern={{version}},value=${{ steps.version.outputs.tag }},enable=${{ steps.version.outputs.is_rebuild != 'true' }}
             type=semver,pattern={{major}}.{{minor}},value=${{ steps.version.outputs.tag }}
             type=semver,pattern={{major}},value=${{ steps.version.outputs.tag }}
 
