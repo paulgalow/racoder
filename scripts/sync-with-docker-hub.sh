@@ -1,5 +1,8 @@
 #!/bin/bash
 
+# Stop on any error so a failed request never syncs empty metadata
+set -euo pipefail
+
 isJson() {
   if ! jq -rM . >/dev/null 2>&1 <<<"$1"; then
     echo "Failed to parse JSON, or got false/null"
